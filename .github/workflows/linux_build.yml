@@ -48,7 +48,7 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y gcc g++ clang pkg-config libzstd-dev libfontconfig-dev libfreetype-dev \
           libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libssl-dev \
-          libvulkan-dev libvulkan1 mesa-vulkan-drivers patchelf squashfs-tools file
+          libvulkan-dev libvulkan1 mesa-vulkan-drivers patchelf squashfs-tools file retry
 
     - name: Setup Rust
       uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
@@ -72,25 +72,36 @@ jobs:
     # Coverage gate: the UI-free bme-core crate (config, extract queue,
     # MKVToolNix, services, update check) is held to >= 90% line coverage.
     - name: Install cargo-llvm-cov
-      uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:
         tool: cargo-llvm-cov
 
     - name: Test bme-core with the coverage gate (>= 90%)
       run: cargo llvm-cov --release -p bme-core --locked --summary-only --fail-under-lines 90
 
-    - name: Install packaging tools
-      uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+    - name: Install cargo-generate-rpm
+      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:
-        tool: cargo-packager@0.11.8,cargo-generate-rpm@0.21.1
+        tool: cargo-generate-rpm@0.21.1
+
+    - name: Install cargo-packager
+      # Use the linuxdeploy fix for AppRun permissions until it ships in a release.
+      # https://github.com/crabnebula-dev/cargo-packager/pull/509
+      run: >-
+        cargo install --locked --git https://github.com/crabnebula-dev/cargo-packager
+        --rev d3a520ef0e3ddc4325cefa982ed5fd7322484354 cargo-packager
 
     # Installers come from the dist profile: release + thin LTO, one codegen
     # unit, stripped symbols.
     - name: Build BatchMkvExtract (dist profile)
       run: cargo build --profile dist -p BatchMkvExtract --locked
 
-    - name: Package the deb and the AppImage
-      run: cargo packager --profile dist -p BatchMkvExtract -f deb,appimage
+    - name: Package the deb
+      run: cargo packager --profile dist -p BatchMkvExtract -f deb
+
+    - name: Package the AppImage
+      # cargo-packager downloads the AppImage tools at packaging time.
+      run: retry --times=3 --delay=5 -- cargo packager --profile dist -p BatchMkvExtract -f appimage
 
     - name: Package the rpm
       run: cargo generate-rpm --profile dist -p crates/bme-app

@@ -12,7 +12,7 @@
 - [rust-i18n](https://crates.io/crates/rust-i18n) 4.2 for localization (9 locales under `crates/bme-app/locales/`)
 - `crates/bme-platform`: per-OS integrations GPUI lacks (taskbar / Dock / launcher progress through `ITaskbarList3`, `NSDockTile`, the `com.canonical.Unity.LauncherEntry` D-Bus signal)
 - Dedicated worker threads for the `mkvextract` processes, which push `ExtractEvent`s to the app
-- Installers: cargo-packager 0.11.8 (`.app`, `.dmg`, NSIS `.exe`, WiX `.msi`, `.deb`, `.AppImage`) and cargo-generate-rpm 0.21.1 (`.rpm`)
+- Installers: cargo-packager (`.app`, `.dmg`, NSIS `.exe`, WiX `.msi`, `.deb`, `.AppImage`) and cargo-generate-rpm (`.rpm`)
 
 ### External tools
 
@@ -22,9 +22,17 @@
 ## Tooling
 
 - [Rust](https://www.rust-lang.org/) 1.100.0 — pinned in `rust-toolchain.toml` at the repository root
-- [cargo-packager](https://crates.io/crates/cargo-packager) 0.11.8 and [cargo-generate-rpm](https://crates.io/crates/cargo-generate-rpm) 0.21.1 — installers (`cargo install --locked --version …`)
+- [cargo-packager](https://crates.io/crates/cargo-packager) 0.11.8 on Windows and macOS. On Linux, use the revision below for the [AppRun permissions fix](https://github.com/crabnebula-dev/cargo-packager/pull/509).
+- [cargo-generate-rpm](https://crates.io/crates/cargo-generate-rpm) 0.21.1 for RPMs.
 - [cargo-llvm-cov](https://crates.io/crates/cargo-llvm-cov) — coverage gate
 - [Deno](https://deno.com/) — scripts under `scripts/ts/` (e.g. `change-version.ts`)
+
+Install the Linux packaging tools with the same pins as CI.
+
+```bash
+cargo install --locked --git https://github.com/crabnebula-dev/cargo-packager --rev d3a520ef0e3ddc4325cefa982ed5fd7322484354 cargo-packager
+cargo install --locked --version 0.21.1 cargo-generate-rpm
+```
 
 ## Repository layout
 
