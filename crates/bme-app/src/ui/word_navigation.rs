@@ -15,32 +15,18 @@
 *   limitations under the License.
 */
 
-//! Word keys stop inside numbers in every text input of the app:
-//! Ctrl+Left/Right on Windows and Linux, Option+Left/Right on macOS, with
-//! Shift, and the word deletions. The stops are
-//! [`crate::domain::word_navigation`]'s.
-//!
-//! A keystroke interceptor sees the key before gpui-kit's input does: it asks
-//! the keymap which action the key would run, so the platform's own word
-//! bindings decide (Linux also selects by word with Alt+Shift+Arrow), and
-//! acts only on a word action in a focused `Input` or `Textarea`, including
-//! gpui-kit's own (the settings search, a select's search) and those in
-//! dialogs. Where a separator decides the stop it sets the selection and
-//! consumes the key; everything else runs gpui-kit's own handler. A deletion
-//! selects the range to delete and lets gpui-kit's word deletion remove it,
-//! so the edit keeps gpui-kit's undo step (undo brings the part back
-//! selected). A field that holds a path sits in an element with the key
-//! context [`PATH_CONTEXT`], and its words also split at a `.` between two
-//! letters or digits.
+//! Word keys in output paths, tool paths and filename templates. The interceptor
+//! checks the winning binding before the input handles it, so platform
+//! shortcuts and user overrides still apply.
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::{
-  AnyInputState, DeleteToNextWordEnd, DeleteToPreviousWordStart, InputState, MoveToNextWord, MoveToPreviousWord,
-  SelectToNextWordEnd, SelectToPreviousWordStart, TextareaState,
+  AnyInputState, DeleteToNextWordEnd, DeleteToPreviousWordStart, MoveToNextWord, MoveToPreviousWord,
+  SelectToNextWordEnd, SelectToPreviousWordStart,
 };
 use gpui_kit::*;
 
-use crate::domain::word_navigation::{Direction, Selection, Separators, WordCommand, word_command};
+use crate::domain::word_navigation::{Direction, Selection, WordCommand, word_command};
 
 /// gpui-kit's key context of its text inputs.
 const INPUT_CONTEXT: &str = "Input";
@@ -63,30 +49,33 @@ fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) -> bo
   let Some((direction, command)) = word_key(event, cx) else {
     return false;
   };
-  let separators = separators(event);
-  match window.focused_input(cx) {
-    Some(AnyInputState::Input(state)) => redirect(&state, direction, command, separators, window, cx),
-    Some(AnyInputState::Textarea(state)) => redirect(&state, direction, command, separators, window, cx),
-    _ => false,
-  }
+  let Some(AnyInputState::Input(input)) = window.focused_input(cx) else {
+    return false;
+  };
+  input.update(cx, |state, cx| {
+    if state.presentation().is_masked()
+      || (command == WordCommand::Delete && !state.is_editable())
+      || state.marked_text_range(window, cx).is_some()
+    {
+      return false;
+    }
+    let selection = Selection {
+      range: state.selected_range(),
+      reversed: state.is_selection_reversed(),
+    };
+    let Some(next) = word_command(&state.value(), &selection, direction, command) else {
+      return false;
+    };
+    state.set_selected_range_with_direction(next.range, next.reversed, cx);
+    // Let gpui-kit delete the selected text so undo restores it.
+    command != WordCommand::Delete
+  })
 }
 
-/// Where the focused field's words split: in a path also at its dots.
-fn separators(event: &KeystrokeEvent) -> Separators {
-  if event.context_stack.iter().any(|context| context.contains(PATH_CONTEXT)) {
-    Separators::Paths
-  } else {
-    Separators::Numbers
-  }
-}
-
-/// The word action the keymap runs for the key in a text input, if any.
+/// The word action the keymap runs for the key in a path input, if any.
 fn word_key(event: &KeystrokeEvent, cx: &App) -> Option<(Direction, WordCommand)> {
-  if !event
-    .context_stack
-    .iter()
-    .any(|context| context.contains(INPUT_CONTEXT))
-  {
+  let in_context = |name| event.context_stack.iter().any(|context| context.contains(name));
+  if !in_context(PATH_CONTEXT) || !in_context(INPUT_CONTEXT) {
     return None;
   }
   let (bindings, _) = cx
@@ -112,76 +101,16 @@ fn word_key(event: &KeystrokeEvent, cx: &App) -> Option<(Direction, WordCommand)
   Some(key)
 }
 
-/// Sets the selection a separator decides; `true` when the key is consumed.
-fn redirect<T: TextField>(
-  state: &Entity<T>,
-  direction: Direction,
-  command: WordCommand,
-  separators: Separators,
-  window: &mut Window,
-  cx: &mut App,
-) -> bool {
-  // A composition in progress keeps its keys.
-  if state
-    .update(cx, |state, cx| state.marked_text_range(window, cx))
-    .is_some()
-  {
-    return false;
-  }
-  let Some((value, selection)) = state.read(cx).snapshot(command) else {
-    return false;
-  };
-  let Some(next) = word_command(&value, &selection, direction, command, separators) else {
-    return false;
-  };
-  state.update(cx, |state, cx| state.select(&next, cx));
-  // gpui-kit's own word deletion removes what is now selected.
-  command != WordCommand::Delete
-}
-
-/// The input states a word key can land in.
-trait TextField: EntityInputHandler {
-  /// The text and selection, or `None` when the stops do not apply.
-  fn snapshot(&self, command: WordCommand) -> Option<(SharedString, Selection)>;
-
-  fn select(&mut self, selection: &Selection, cx: &mut Context<Self>);
-}
-
-macro_rules! text_field {
-  ($($state:ty),*) => {$(
-    impl TextField for $state {
-      fn snapshot(&self, command: WordCommand) -> Option<(SharedString, Selection)> {
-        // gpui-kit makes a masked value one word; a read-only one deletes nothing.
-        if self.presentation().is_masked() || (command == WordCommand::Delete && !self.is_editable()) {
-          return None;
-        }
-        let selection = Selection {
-          range: self.selected_range(),
-          reversed: self.is_selection_reversed(),
-        };
-        Some((self.value(), selection))
-      }
-
-      fn select(&mut self, selection: &Selection, cx: &mut Context<Self>) {
-        self.set_selected_range_with_direction(selection.range.clone(), selection.reversed, cx);
-      }
-    }
-  )*};
-}
-
-text_field!(InputState, TextareaState);
-
 #[cfg(test)]
 mod tests {
   use std::ops::Range;
 
   use core::prelude::v1::test;
-  use gpui_kit::component::input::{Input, MoveToEnd, Textarea};
+  use gpui_kit::component::input::{Input, InputState, MoveToEnd, Textarea, TextareaState};
   use gpui_kit::component::v_flex;
   use gpui_kit::test::TestWindowExt;
 
   use super::*;
-  use crate::domain::word_navigation::stock_word_jump;
 
   /// The word modifier: Option on macOS, Ctrl on Windows and Linux.
   const WORD: &str = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
@@ -204,7 +133,7 @@ mod tests {
         .size_full()
         .child(Input::new(&self.input))
         .child(Textarea::new(&self.area))
-        .child(Input::new(&self.masked))
+        .child(div().key_context(PATH_CONTEXT).child(Input::new(&self.masked)))
         .child(div().key_context(PATH_CONTEXT).child(Input::new(&self.path)))
     }
   }
@@ -224,12 +153,11 @@ mod tests {
   }
 
   impl Harness {
-    /// A window with the fields; `numbers` installs the interceptor, without
-    /// it the keys run gpui-kit's own handlers.
-    fn open(cx: &mut TestAppContext, numbers: bool) -> Self {
+    /// Open a window with or without the path interceptor.
+    fn open(cx: &mut TestAppContext, intercept: bool) -> Self {
       let (handle, fields) = cx.update(|cx| {
         gpui_kit::init(cx);
-        if numbers {
+        if intercept {
           install(cx);
         }
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -361,62 +289,42 @@ mod tests {
   }
 
   #[gpui_kit::test]
-  fn the_parts_of_a_typed_title_are_words(cx: &mut TestAppContext) {
+  fn path_keys_visit_the_same_stops_in_reverse(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, true);
-    harness.type_in(cx, Field::Input, "Movie.2024.1080p", 16);
-    assert_eq!(harness.presses(cx, &key("left"), 5), ["11", "6", "5", "0", "0"]);
-    assert_eq!(harness.presses(cx, &key("right"), 5), ["5", "6", "10", "16", "16"]);
-    assert_eq!(
-      harness.presses(cx, &key("shift-left"), 5),
-      ["11..16r", "6..16r", "5..16r", "0..16r", "0..16r"]
-    );
-    harness.select(cx, Field::Input, 0..0, false);
-    assert_eq!(
-      harness.presses(cx, &key("shift-right"), 5),
-      ["0..5", "0..6", "0..10", "0..16", "0..16"]
-    );
-    // Shift back over the anchor turns the selection round.
-    harness.select(cx, Field::Input, 6..10, false);
-    assert_eq!(harness.presses(cx, &key("shift-left"), 2), ["6", "5..6r"]);
+    harness.type_in(cx, Field::Path, "aaa.bbb.ccc", 11);
+    assert_eq!(harness.presses(cx, &key("left"), 6), ["8", "7", "4", "3", "0", "0"]);
+    assert_eq!(harness.presses(cx, &key("right"), 6), ["3", "4", "7", "8", "11", "11"]);
   }
 
   #[gpui_kit::test]
-  fn a_path_stops_at_every_dot_of_a_file_name(cx: &mut TestAppContext) {
+  fn path_selection_and_deletion_use_whole_separator_groups(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, true);
-    let path = "C:/Videos/Movie.2024.1080p.mkv";
-    harness.type_in(cx, Field::Path, path, path.len());
-    assert_eq!(harness.presses(cx, &key("left"), 6), ["27", "21", "16", "10", "9", "3"]);
-    harness.select(cx, Field::Path, 10..10, false);
-    assert_eq!(harness.presses(cx, &key("right"), 5), ["15", "20", "26", "30", "30"]);
-    assert_eq!(harness.presses(cx, &key("shift-left"), 2), ["27..30r", "21..30r"]);
-    harness.select(cx, Field::Path, 30..30, false);
-    assert_eq!(
-      harness.edits(cx, &key("backspace"), 3),
-      [
-        "C:/Videos/Movie.2024.1080p.",
-        "C:/Videos/Movie.2024.1080p",
-        "C:/Videos/Movie.2024."
-      ]
-    );
-    // The same text outside a path field keeps `1080p.mkv` one word.
-    harness.type_in(cx, Field::Input, path, path.len());
-    assert_eq!(harness.presses(cx, &key("left"), 2), ["16", "15"]);
+    harness.type_in(cx, Field::Path, "aaa..-bbb", 6);
+    assert_eq!(harness.presses(cx, &key("shift-left"), 2), ["3..6r", "0..6r"]);
+    assert_eq!(harness.presses(cx, &key("shift-right"), 3), ["3..6r", "6", "6..9"]);
+    // Deleting an existing selection uses the input's normal edit.
+    assert_eq!(harness.press(cx, &key("backspace")).0, "aaa..-");
+    assert_eq!(harness.press(cx, &key("backspace")).0, "aaa");
+    let (text, selection) = harness.press(cx, UNDO);
+    assert_eq!(text, "aaa..-");
+    assert_eq!(selection.range, 3..6);
+    harness.select(cx, Field::Path, 0..0, false);
+    assert_eq!(harness.edits(cx, &key("delete"), 2), ["..-", ""]);
   }
 
   #[gpui_kit::test]
-  fn text_without_numbers_moves_as_gpui_kit_does(cx: &mut TestAppContext) {
-    let texts = ["hello world", "can't stop.now", "abc.def  ghi", "你好 世界"];
+  fn other_fields_keep_gpui_kits_word_keys(cx: &mut TestAppContext) {
     let mut runs = Vec::new();
-    for numbers in [false, true] {
-      let harness = Harness::open(cx, numbers);
+    for intercept in [false, true] {
+      let harness = Harness::open(cx, intercept);
       let mut run = Vec::new();
-      for text in texts {
-        harness.type_in(cx, Field::Input, text, text.len());
+      for (field, text) in [(Field::Input, "1,234.567 abc.def"), (Field::Area, "abc\n123.456")] {
+        harness.type_in(cx, field, text, text.len());
         run.push(harness.presses(cx, &key("left"), 5));
         run.push(harness.presses(cx, &key("right"), 5));
         run.push(harness.presses(cx, &key("shift-left"), 5));
-        harness.select(cx, Field::Input, 0..text.len(), false);
-        harness.press(cx, "backspace");
+        harness.select(cx, field, 0..0, false);
+        run.push(harness.edits(cx, &key("delete"), 5));
       }
       runs.push(run);
     }
@@ -424,67 +332,9 @@ mod tests {
   }
 
   #[gpui_kit::test]
-  fn the_copy_of_gpui_kits_jump_matches_it(cx: &mut TestAppContext) {
-    let harness = Harness::open(cx, false);
-    for text in [
-      "Movie.2024.1080p",
-      "abc 123.456 def",
-      "1,234.567 x",
-      "字幕 １２３.４５６",
-    ] {
-      harness.type_in(cx, Field::Input, text, 0);
-      for (direction, name) in [(Direction::Right, "right"), (Direction::Left, "left")] {
-        for _ in 0..6 {
-          let caret = harness.state(cx).1.caret();
-          let (_, after) = harness.press(cx, &key(name));
-          assert_eq!(
-            after.caret(),
-            stock_word_jump(text, caret, direction),
-            "{text:?} {caret} {name}"
-          );
-        }
-      }
-      harness.select(cx, Field::Input, 0..text.len(), false);
-      harness.press(cx, "backspace");
-    }
-  }
-
-  #[gpui_kit::test]
-  fn word_deletion_removes_one_part(cx: &mut TestAppContext) {
-    let harness = Harness::open(cx, true);
-    harness.type_in(cx, Field::Input, "Movie.2024.1080p", 16);
-    assert_eq!(
-      harness.edits(cx, &key("backspace"), 5),
-      ["Movie.2024.", "Movie.2024", "Movie.", "Movie", ""]
-    );
-    harness.type_in(cx, Field::Input, "123.456 def", 0);
-    assert_eq!(
-      harness.edits(cx, &key("delete"), 4),
-      [".456 def", "456 def", " def", ""]
-    );
-    // One undo step brings the part back, selected.
-    harness.type_in(cx, Field::Input, "1,234.567", 9);
-    assert_eq!(harness.press(cx, &key("backspace")).0, "1,234.");
-    let (text, selection) = harness.press(cx, UNDO);
-    assert_eq!(text, "1,234.567");
-    assert_eq!(selection.range, 6..9);
-    // Selected text deletes itself.
-    harness.select(cx, Field::Input, 0..2, false);
-    assert_eq!(harness.press(cx, &key("backspace")).0, "234.567");
-  }
-
-  #[gpui_kit::test]
-  fn a_textarea_passes_line_breaks(cx: &mut TestAppContext) {
-    let harness = Harness::open(cx, true);
-    harness.type_in(cx, Field::Area, "abc\n123.456", 3);
-    assert_eq!(harness.presses(cx, &key("right"), 3), ["7", "11", "11"]);
-    assert_eq!(harness.presses(cx, &key("left"), 4), ["8", "4", "0", "0"]);
-  }
-
-  #[gpui_kit::test]
   fn a_masked_value_stays_one_word(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, true);
-    harness.type_in(cx, Field::Masked, "123.456", 0);
+    harness.type_in(cx, Field::Masked, "aaa.bbb", 0);
     assert_eq!(harness.presses(cx, &key("right"), 1), ["7"]);
   }
 
@@ -498,7 +348,7 @@ mod tests {
       "ctrl-right"
     };
     cx.update(|cx| cx.bind_keys([KeyBinding::new(right, MoveToEnd, Some(INPUT_CONTEXT))]));
-    harness.type_in(cx, Field::Input, "123.456 def", 0);
+    harness.type_in(cx, Field::Path, "aaa.bbb.ccc", 0);
     assert_eq!(harness.presses(cx, &key("right"), 1), ["11"]);
   }
 }

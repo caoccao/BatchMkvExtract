@@ -11,7 +11,6 @@
 * Copy Command quotes the command for the platform's shell.
 * Clear also empties the queue, and deleting a card removes its queue row.
 * A file added again under another spelling is listed once, and paths that cannot be read are named.
-* Numeric word navigation (Ctrl/Option+Arrow) in text fields.
 * An unreadable config file is kept as a backup instead of stopping the app; a log file is written next to the config file.
 
 ## 0.3.0

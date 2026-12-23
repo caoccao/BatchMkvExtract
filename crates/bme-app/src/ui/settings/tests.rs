@@ -880,12 +880,12 @@ fn a_folder_dialog_that_fails_is_said_in_the_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn word_keys_stop_at_every_dot_of_a_tool_path(cx: &mut TestAppContext) {
+fn word_keys_stop_on_both_sides_of_the_dot_in_a_tool_path(cx: &mut TestAppContext) {
   let (shell, view) = open(cx);
   page(&shell, cx, "Integration");
   let input = view.read_with(cx, |view, cx| view.tool_row(Tool::MkvToolNix).read(cx).input().clone());
   type_into(&shell, cx, &input, "/Applications/MKVToolNix.app");
-  assert_eq!(word_left_stops(&shell, cx, &input, 2), [25, 14]);
+  assert_eq!(word_left_stops(&shell, cx, &input, 3), [25, 24, 14]);
 }
 
 #[gpui_kit::test]
@@ -893,12 +893,11 @@ fn word_keys_split_a_template_as_a_file_name(cx: &mut TestAppContext) {
   let (shell, view) = open(cx);
   page(&shell, cx, "Profiles");
   let text = "{file_name}.eng.forced";
-  // `eng.forced` is one word to the OS; in a template, as in a path, its
-  // parts are words of their own.
+  // The closing brace and dot form one separator group.
   let template = editor_field(cx, &view, |editor| editor.template(TrackKind::Subtitles).clone());
   type_into(&shell, cx, &template, text);
-  assert_eq!(word_left_stops(&shell, cx, &template, 2), [16, 12]);
-  // A language filter keeps the OS's words.
+  assert_eq!(word_left_stops(&shell, cx, &template, 8), [16, 15, 12, 10, 6, 5, 1, 0]);
+  // A language filter keeps gpui-kit's word boundaries.
   let filter = editor_field(cx, &view, |editor| editor.filter(TrackKind::Subtitles).unwrap().clone());
   type_into(&shell, cx, &filter, text);
   assert_eq!(word_left_stops(&shell, cx, &filter, 1), [12]);

@@ -32,7 +32,7 @@ gpui-kit = "=0.10.0"
 log.workspace = true
 # Locale files under `locales/` and `t!`; gpui-kit's i18n needs 4.2 or later.
 rust-i18n = "4.2"
-# Word navigation steps over UAX #29 word segments.
+# Keep grapheme clusters intact when navigating paths and filename templates.
 unicode-segmentation = "1"
 
 # Headless test windows use gpui-kit's `test-support` feature; serde_json

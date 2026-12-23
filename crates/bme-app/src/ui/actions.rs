@@ -88,7 +88,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// Registers the global handlers of the actions above (except Quit, which
-/// needs the main window) and the numeric word stops of the text inputs.
+/// needs the main window) and the word keys for paths and filename templates.
 pub fn install(stores: &Stores, cx: &mut App) {
   super::word_navigation::install(cx);
   let ui = stores.ui.clone();
