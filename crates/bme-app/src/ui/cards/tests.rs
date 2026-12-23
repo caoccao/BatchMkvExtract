@@ -37,8 +37,9 @@ use crate::ui::file_list::CardView;
 use crate::ui::tests::{Shell, finished, movies, progress, started};
 use crate::ui::track_table::TrackTable;
 
-/// Select All in a text field: Cmd+A on macOS, Ctrl+A elsewhere.
+/// Text field shortcuts use Cmd on macOS and Ctrl elsewhere.
 const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+const COPY: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
 
 const A: &str = "/media/a.mkv";
 const B: &str = "/media/b.mkv";
@@ -291,12 +292,58 @@ fn the_file_card_path_can_be_selected_and_copied_without_editing(cx: &mut TestAp
     assert!(path.read(cx).focus_handle(cx).is_focused(window));
     assert_eq!(path.read(cx).selected_range(), 0..A.len());
   });
-  let copy = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
-  shell.press(cx, copy);
+  shell.press(cx, COPY);
   assert_eq!(clipboard(cx).as_deref(), Some(A));
   shell.window(cx, |window, cx| window.input("edited", cx));
   shell.press(cx, "backspace");
   assert_eq!(path.read_with(cx, |path, _| path.value()).as_ref(), A);
+}
+
+#[gpui_kit::test]
+fn clicking_outside_the_file_path_releases_focus(cx: &mut TestAppContext) {
+  let shell = shell(cx, &[A]);
+  let path = card(&shell, cx, A)
+    .file()
+    .unwrap()
+    .read_with(cx, |card, cx| card.path_state().read(cx).focus_handle(cx));
+  // The centre of the list is empty below the single card.
+  for target in ["file-list", "card-summary", "card-copy", "toolbar-quit-when-complete"] {
+    shell.click(cx, "card-path");
+    shell.press(cx, SELECT_ALL);
+    shell.window(cx, |window, _| assert!(path.is_focused(window)));
+    shell.click(cx, target);
+    shell.window(cx, |window, _| assert!(!path.is_focused(window), "{target}"));
+  }
+  shell.click(cx, "card-path");
+  click_in(&shell, cx, 0, ("track-check", 0usize));
+  shell.window(cx, |window, _| assert!(!path.is_focused(window)));
+  assert_eq!(selected_ids(&shell, cx, A), ["subtitles:3", "video:0"]);
+}
+
+#[gpui_kit::test]
+fn copy_uses_the_most_recently_clicked_path(cx: &mut TestAppContext) {
+  let shell = shell(cx, &[A, B]);
+  for (index, file) in [A, B].into_iter().enumerate() {
+    click_in(&shell, cx, index, "card-path");
+    shell.press(cx, SELECT_ALL);
+    shell.press(cx, COPY);
+    assert_eq!(clipboard(cx).as_deref(), Some(file));
+  }
+}
+
+#[gpui_kit::test]
+fn clicking_outside_the_group_directory_releases_focus(cx: &mut TestAppContext) {
+  let shell = group_shell(cx, &[A, B]);
+  shell.click(cx, "group-dir");
+  shell.window(cx, |window, cx| {
+    window.render_frame(cx);
+    assert_eq!(window.find("group-dir").focused(), Some(true));
+  });
+  shell.click(cx, "group-splitter");
+  shell.window(cx, |window, cx| {
+    window.render_frame(cx);
+    assert_eq!(window.find("group-dir").focused(), Some(false));
+  });
 }
 
 #[gpui_kit::test]

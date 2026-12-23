@@ -104,6 +104,7 @@ impl CardView {
 pub struct FileList {
   stores: Stores,
   cards: HashMap<CardKey, CardView>,
+  focus: FocusHandle,
   scroll: ScrollHandle,
   _subscriptions: Vec<Subscription>,
 }
@@ -116,6 +117,7 @@ impl FileList {
     Self {
       stores,
       cards: HashMap::new(),
+      focus: cx.focus_handle(),
       scroll: ScrollHandle::new(),
       _subscriptions: subscriptions,
     }
@@ -170,6 +172,15 @@ impl Render for FileList {
     let drop_zone = v_flex()
       .id("file-drop-zone")
       .test_support()
+      .track_focus(&self.focus)
+      // Buttons and checkboxes suppress default focus and the splitter stops
+      // propagation. Take focus in capture so a clicked path can still claim it.
+      .capture_any_mouse_down(cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
+      .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+        if this.focus.contains_focused(window, cx) {
+          window.blur(cx);
+        }
+      }))
       .relative()
       .size_full()
       .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_2().border_dashed().border_color(primary));
