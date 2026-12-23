@@ -58,7 +58,7 @@ identifier = "com.caoccao.batch-mkvextract"
 publisher = "caoccao"
 category = "Video"
 homepage = "https://github.com/caoccao/BatchMkvExtract"
-copyright = "Copyright (c) 2026. caoccao.com Sam Cao"
+copyright = "Copyright (c) 2026-2027. caoccao.com Sam Cao"
 # No `license-file`: it would make the .dmg ask to agree to the license
 # before it opens and add a license page to the NSIS and MSI installers;
 # 0.3.0 had neither.
