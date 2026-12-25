@@ -48,7 +48,8 @@
 //! launcher.
 
 use anyhow::Result;
-use std::collections::{HashMap, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -290,7 +291,7 @@ struct TaskState {
 #[derive(Default)]
 struct DriveState {
   extracting: Option<String>,
-  queued: Vec<String>,
+  queued: VecDeque<String>,
 }
 
 #[derive(Default)]
@@ -326,37 +327,32 @@ impl ExtractQueue {
   /// extracting is ignored.
   pub fn enqueue(self: &Arc<Self>, file: String, mkv_toolnix_path: String, args: Vec<String>) -> Result<()> {
     let drive_key = get_drive_key(&file);
-    let should_start;
     {
       let mut st = self.lock_state();
-      if st.tasks.contains_key(&file) {
+      let ExtractState { tasks, drives, .. } = &mut *st;
+      let Entry::Vacant(slot) = tasks.entry(file.clone()) else {
+        return Ok(());
+      };
+      let drive = drives.entry(drive_key).or_default();
+      let busy = drive.extracting.is_some();
+      slot.insert(TaskState {
+        status: if busy {
+          TaskStatus::Queued
+        } else {
+          TaskStatus::Extracting
+        },
+        progress: 0,
+        mkv_toolnix_path,
+        args: Some(args),
+        cancel_requested: false,
+      });
+      if busy {
+        drive.queued.push_back(file);
         return Ok(());
       }
-      st.tasks.insert(
-        file.clone(),
-        TaskState {
-          status: TaskStatus::Queued,
-          progress: 0,
-          mkv_toolnix_path,
-          args: Some(args),
-          cancel_requested: false,
-        },
-      );
-      let drive = st.drives.entry(drive_key).or_default();
-      if drive.extracting.is_none() {
-        drive.extracting = Some(file.clone());
-        if let Some(t) = st.tasks.get_mut(&file) {
-          t.status = TaskStatus::Extracting;
-        }
-        should_start = true;
-      } else {
-        drive.queued.push(file.clone());
-        should_start = false;
-      }
+      drive.extracting = Some(file.clone());
     }
-    if should_start {
-      self.spawn_worker(file);
-    }
+    self.spawn_worker(file);
     Ok(())
   }
 
@@ -377,26 +373,33 @@ impl ExtractQueue {
   pub fn cancel_many(&self, files: &[String]) -> Result<()> {
     let (waiting, processes) = {
       let mut st = self.lock_state();
+      let ExtractState {
+        tasks,
+        drives,
+        children,
+      } = &mut *st;
       let mut waiting = Vec::new();
+      let mut affected_drives = HashSet::new();
       let mut processes = Vec::new();
       for file in files {
-        let is_extracting = match st.tasks.get(file) {
-          Some(t) => matches!(t.status, TaskStatus::Extracting),
-          None => continue,
+        let Some(task) = tasks.get_mut(file) else {
+          continue;
         };
-        if is_extracting {
-          if let Some(t) = st.tasks.get_mut(file) {
-            t.cancel_requested = true;
-          }
-          if let Some(process) = st.children.get(file) {
+        if matches!(task.status, TaskStatus::Extracting) {
+          task.cancel_requested = true;
+          if let Some(process) = children.get(file) {
             processes.push((file.clone(), Arc::clone(process)));
           }
         } else {
-          st.tasks.remove(file);
-          if let Some(drive) = st.drives.get_mut(&get_drive_key(file)) {
-            drive.queued.retain(|f| f != file);
-          }
-          waiting.push(file.clone());
+          tasks.remove(file);
+          affected_drives.insert(get_drive_key(file));
+          waiting.push(file);
+        }
+      }
+      // Cancel All scans each affected queue once, preserving the remaining order.
+      for key in affected_drives {
+        if let Some(drive) = drives.get_mut(&key) {
+          drive.queued.retain(|file| tasks.contains_key(file));
         }
       }
       (waiting, processes)
@@ -404,7 +407,7 @@ impl ExtractQueue {
     if !waiting.is_empty() {
       self.task_removed.notify_all();
     }
-    for file in &waiting {
+    for file in waiting {
       self.emit_finished(file, WorkerOutcome::Cancelled, Vec::new());
     }
     let failed: Vec<(String, String)> = processes
@@ -565,8 +568,9 @@ impl ExtractQueue {
       if drive.extracting.as_deref() == Some(file) {
         drive.extracting = None;
       }
-      if drive.extracting.is_none() && !drive.queued.is_empty() {
-        let next = drive.queued.remove(0);
+      if drive.extracting.is_none()
+        && let Some(next) = drive.queued.pop_front()
+      {
         drive.extracting = Some(next.clone());
         if let Some(t) = st.tasks.get_mut(&next) {
           t.status = TaskStatus::Extracting;
@@ -925,11 +929,9 @@ mod tests {
   /// The first output file (`<id>:<path>` after `tracks`) of an
   /// `mkvextract` argument list.
   fn output_file(args: &[String]) -> Option<&str> {
-    args
-      .windows(2)
-      .find(|pair| pair[0] == "tracks")
-      .and_then(|pair| pair[1].split_once(':'))
-      .map(|(_, path)| path)
+    let (_, tracks) = args.split_once(|arg| arg == "tracks")?;
+    let (_, path) = tracks.first()?.split_once(':')?;
+    Some(path)
   }
 
   /// Test side of one fake `mkvextract` run.
@@ -1256,6 +1258,33 @@ mod tests {
     assert_eq!(h.entries(), vec![entry(A, "Extracting", 0)]);
     a.exit(0);
     assert_eq!(h.next(), finished(A, ExtractOutcome::Completed, None));
+    h.wait_until_idle();
+    h.assert_quiet();
+  }
+
+  #[test]
+  fn cancelling_part_of_a_batch_preserves_fifo_and_allows_requeueing() {
+    let h = Harness::new(|_| Launch::Run);
+    let d = "/media/d.mkv";
+    let e = "/media/e.mkv";
+    for file in [A, B, C, d, e] {
+      h.enqueue(file);
+    }
+    assert_eq!(h.next(), started(A));
+    let a = h.launch();
+    h.queue
+      .cancel_many(&[d.to_owned(), B.to_owned(), d.to_owned()])
+      .unwrap();
+    assert_eq!(h.next(), finished(d, ExtractOutcome::Cancelled, None));
+    assert_eq!(h.next(), finished(B, ExtractOutcome::Cancelled, None));
+    h.enqueue(B);
+    a.exit(0);
+    assert_eq!(h.next(), finished(A, ExtractOutcome::Completed, None));
+    for file in [C, e, B] {
+      assert_eq!(h.next(), started(file));
+      h.launch().exit(0);
+      assert_eq!(h.next(), finished(file, ExtractOutcome::Completed, None));
+    }
     h.wait_until_idle();
     h.assert_quiet();
   }

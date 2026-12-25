@@ -523,12 +523,11 @@ impl Config {
       .iter()
       .filter_map(|name| std::env::var(name).ok())
       .any(|root| is_within_directory(&exe_dir_string, &root));
-    if is_installed {
-      if let Ok(appdata) = std::env::var("APPDATA") {
-        if !appdata.is_empty() {
-          return PathBuf::from(appdata).join(APP_NAME);
-        }
-      }
+    if is_installed
+      && let Ok(appdata) = std::env::var("APPDATA")
+      && !appdata.is_empty()
+    {
+      return PathBuf::from(appdata).join(APP_NAME);
     }
     exe_dir
   }
@@ -1110,7 +1109,7 @@ mod tests {
     assert!(matches!(Language::from_locale_tag("zh-Hant-TW"), Some(Language::ZhTW)));
     assert!(matches!(Language::from_locale_tag("zh-Hant-HK"), Some(Language::ZhHK)));
     assert!(matches!(Language::from_locale_tag("zh-MO"), Some(Language::ZhHK)));
-    assert!(matches!(Language::from_locale_tag("C.UTF-8"), None));
+    assert_eq!(Language::from_locale_tag("C.UTF-8"), None);
   }
 
   #[test]

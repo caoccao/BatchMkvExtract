@@ -33,7 +33,7 @@ Versions up to 0.3.0 were a different implementation; its source is in the git h
 
 ### Rust toolchain
 
-The toolchain is pinned in `rust-toolchain.toml` at the repository root (currently **1.100.0**); gpui-kit needs 1.92 or newer. `.rustfmt.toml` sits at the root too (`max_width` 120, `tab_spaces` 2). The GitHub Actions workflows use `actions-rust-lang/setup-rust-toolchain` (v2) **without** a `toolchain:` input, so the action installs the pinned toolchain; with `toolchain: stable` it would also run `rustup override set stable` on the repository root, and that directory override outranks the toolchain file. They set `build-warnings: warn`: v2 otherwise sets `CARGO_BUILD_WARNINGS=deny`, which would turn every rustc warning into a CI failure, so CI fails on errors and failing checks only.
+The toolchain is pinned in `rust-toolchain.toml` at the repository root (currently **1.101.0**); gpui-kit needs 1.92 or newer. `.rustfmt.toml` sits at the root too (`max_width` 120, `tab_spaces` 2). The GitHub Actions workflows use `actions-rust-lang/setup-rust-toolchain` (v2) **without** a `toolchain:` input, so the action installs the pinned toolchain; with `toolchain: stable` it would also run `rustup override set stable` on the repository root, and that directory override outranks the toolchain file. They set `build-warnings: warn`: v2 otherwise sets `CARGO_BUILD_WARNINGS=deny`, which would turn every rustc warning into a CI failure, so CI fails on errors and failing checks only.
 
 ### Tests
 

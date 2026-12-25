@@ -1,0 +1,3 @@
+[build]
+# Keep editor builds and other tools that omit --release on the same profile.
+profile = "release"

@@ -21,7 +21,7 @@
 
 ## Tooling
 
-- [Rust](https://www.rust-lang.org/) 1.100.0 — pinned in `rust-toolchain.toml` at the repository root
+- [Rust](https://www.rust-lang.org/) 1.101.0 — pinned in `rust-toolchain.toml` at the repository root
 - [cargo-packager](https://crates.io/crates/cargo-packager) 0.11.8 on Windows and macOS. On Linux, use the revision below for the [AppRun permissions fix](https://github.com/crabnebula-dev/cargo-packager/pull/509).
 - [cargo-generate-rpm](https://crates.io/crates/cargo-generate-rpm) 0.21.1 for RPMs.
 - [cargo-llvm-cov](https://crates.io/crates/cargo-llvm-cov) — coverage gate
@@ -119,7 +119,7 @@ Three GitHub Actions workflows build the app on push/PR and upload its installer
 - `macos_build.yml` — `.dmg` (x86_64 on `macos-15-intel` and arm64 on `macos-15`)
 - `windows_build.yml` — `.msi` (one per language) and NSIS `.exe`
 
-Each installs the Rust toolchain pinned in `rust-toolchain.toml` (1.100.0; the setup action gets no `toolchain:` input, so nothing overrides the pin, and `build-warnings: warn`, so warnings do not fail the build), runs `cargo test --release --workspace --locked`, builds `BatchMkvExtract` with `--profile dist` and packages it. Linux also installs GPUI's build dependencies and Mesa's Vulkan drivers.
+Each installs the Rust toolchain pinned in `rust-toolchain.toml` (1.101.0; the setup action gets no `toolchain:` input, so nothing overrides the pin, and `build-warnings: warn`, so warnings do not fail the build), runs `cargo test --release --workspace --locked`, builds `BatchMkvExtract` with `--profile dist` and packages it. Linux also installs GPUI's build dependencies and Mesa's Vulkan drivers.
 
 Linux additionally enforces ≥ 90 % line coverage for the `bme-core` crate (`cargo llvm-cov --release -p bme-core --locked --summary-only --fail-under-lines 90`); that step runs the core's tests, so the Linux test step leaves `bme-core` out (`--exclude bme-core`). A separate Linux job, `lint`, runs `cargo fmt --all --check` and `cargo clippy --release -p bme-core --all-targets`; it reports and never fails the workflow (`continue-on-error`).
 

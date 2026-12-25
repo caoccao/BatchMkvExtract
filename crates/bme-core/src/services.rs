@@ -38,9 +38,7 @@ fn better_media_info_exe_name() -> &'static str {
 pub fn is_mkv(path: &Path) -> bool {
   path
     .extension()
-    .and_then(|e| e.to_str())
-    .map(|e| e.eq_ignore_ascii_case(MKV_EXTENSION))
-    .unwrap_or(false)
+    .is_some_and(|ext| ext.eq_ignore_ascii_case(MKV_EXTENSION))
 }
 
 /// Whether an extraction can write into the output directory `path`: its
@@ -105,18 +103,12 @@ fn common_better_media_info_dirs() -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = Vec::new();
   #[cfg(target_os = "windows")]
   {
-    for env_var in ["LOCALAPPDATA"] {
-      if let Ok(value) = std::env::var(env_var) {
-        if !value.is_empty() {
-          dirs.push(PathBuf::from(value).join("Programs").join("BetterMediaInfo"));
-        }
-      }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|root| !root.is_empty()) {
+      dirs.push(PathBuf::from(local).join("Programs").join("BetterMediaInfo"));
     }
     for env_var in ["ProgramFiles", "ProgramFiles(x86)"] {
-      if let Ok(value) = std::env::var(env_var) {
-        if !value.is_empty() {
-          dirs.push(PathBuf::from(value).join("BetterMediaInfo"));
-        }
+      if let Some(root) = std::env::var_os(env_var).filter(|root| !root.is_empty()) {
+        dirs.push(PathBuf::from(root).join("BetterMediaInfo"));
       }
     }
   }
@@ -137,74 +129,45 @@ fn common_better_media_info_dirs() -> Vec<PathBuf> {
 /// a BetterMediaInfo found elsewhere must not replace. An empty path is not
 /// found.
 pub fn find_better_media_info_at(user_path: &str) -> BetterMediaInfoStatus {
-  let trimmed = user_path.trim();
-  match (!trimmed.is_empty())
-    .then(|| find_better_media_info_dir(Path::new(trimmed)))
-    .flatten()
-  {
-    Some(found) => BetterMediaInfoStatus {
-      found: true,
-      path: found.to_string_lossy().to_string(),
-    },
-    None => BetterMediaInfoStatus {
-      found: false,
-      path: String::new(),
-    },
-  }
+  better_media_info_status(find_better_media_info_dir(Path::new(user_path.trim())))
 }
 
 /// Finds BetterMediaInfo without touching the config: with `check_running`,
 /// the directory of a running BetterMediaInfo first, then `user_path` (its
 /// directory or the executable itself), then the usual install places.
 pub fn detect_better_media_info(user_path: String, check_running: bool) -> Result<BetterMediaInfoStatus> {
-  if check_running {
-    if let Some(dir) = find_running_better_media_info_dir() {
-      return Ok(BetterMediaInfoStatus {
-        found: true,
-        path: dir.to_string_lossy().to_string(),
-      });
-    }
+  let running = if check_running {
+    find_running_process_dir(better_media_info_exe_name())
+  } else {
+    None
+  };
+  let dir = running
+    .or_else(|| find_better_media_info_dir(Path::new(user_path.trim())))
+    .or_else(|| {
+      common_better_media_info_dirs()
+        .iter()
+        .find_map(|dir| find_better_media_info_dir(dir))
+    });
+  Ok(better_media_info_status(dir))
+}
+
+fn better_media_info_status(dir: Option<PathBuf>) -> BetterMediaInfoStatus {
+  BetterMediaInfoStatus {
+    found: dir.is_some(),
+    path: dir.map(|path| path.to_string_lossy().into_owned()).unwrap_or_default(),
   }
-  let trimmed = user_path.trim();
-  if !trimmed.is_empty() {
-    if let Some(found) = find_better_media_info_dir(Path::new(trimmed)) {
-      return Ok(BetterMediaInfoStatus {
-        found: true,
-        path: found.to_string_lossy().to_string(),
-      });
-    }
-  }
-  for dir in common_better_media_info_dirs() {
-    if let Some(found) = find_better_media_info_dir(&dir) {
-      return Ok(BetterMediaInfoStatus {
-        found: true,
-        path: found.to_string_lossy().to_string(),
-      });
-    }
-  }
-  Ok(BetterMediaInfoStatus {
-    found: false,
-    path: String::new(),
-  })
 }
 
 fn find_better_media_info_dir(path: &Path) -> Option<PathBuf> {
-  if !path.exists() {
+  if path.as_os_str().is_empty() {
     return None;
   }
+  let metadata = path.metadata().ok()?;
   let exe_name = better_media_info_exe_name();
-  if path.is_file() {
-    let matches = path
-      .file_name()
-      .and_then(|n| n.to_str())
-      .map(|n| n.eq_ignore_ascii_case(exe_name))
-      .unwrap_or(false);
-    if matches {
-      return path.parent().map(|p| p.to_path_buf());
-    }
-    return None;
+  if metadata.is_file() && path.file_name()?.eq_ignore_ascii_case(exe_name) {
+    return path.parent().map(Path::to_path_buf);
   }
-  if path.is_dir() && path.join(exe_name).is_file() {
+  if metadata.is_dir() && path.join(exe_name).is_file() {
     return Some(path.to_path_buf());
   }
   None
@@ -225,23 +188,15 @@ fn find_macos_app_bundle(bin: &Path) -> Option<PathBuf> {
   None
 }
 
-fn find_running_better_media_info_dir() -> Option<PathBuf> {
-  find_running_process_dir(better_media_info_exe_name())
-}
-
 /// The directory of the executable of a running process called `exe_name`
 /// (compared case-insensitively).
 pub fn find_running_process_dir(exe_name: &str) -> Option<PathBuf> {
   let sys = sysinfo::System::new_all();
   for process in sys.processes().values() {
-    let name = process.name().to_string_lossy();
-    if !name.eq_ignore_ascii_case(exe_name) {
-      continue;
-    }
-    if let Some(exe) = process.exe() {
-      if let Some(parent) = exe.parent() {
-        return Some(parent.to_path_buf());
-      }
+    if process.name().eq_ignore_ascii_case(exe_name)
+      && let Some(parent) = process.exe().and_then(Path::parent)
+    {
+      return Some(parent.to_path_buf());
     }
   }
   None
@@ -268,26 +223,23 @@ pub fn path_from_file_url(url: &str) -> Option<PathBuf> {
     _ => return None,
   };
   let path = path.split(['?', '#']).next().unwrap_or_default();
-  let bytes = path.as_bytes();
+  let mut bytes = path.as_bytes();
   let mut decoded = Vec::with_capacity(bytes.len());
-  let mut i = 0;
-  while i < bytes.len() {
-    let hex = |b: u8| (b as char).to_digit(16).map(|digit| digit as u8);
-    match (
-      bytes[i],
-      bytes.get(i + 1).copied().and_then(hex),
-      bytes.get(i + 2).copied().and_then(hex),
-    ) {
-      (b'%', Some(high), Some(low)) => {
-        decoded.push(high * 16 + low);
-        i += 3;
-      }
-      (byte, _, _) => {
-        decoded.push(byte);
-        i += 1;
-      }
+  let hex = |&byte: &u8| char::from(byte).to_digit(16);
+  while let Some((plain, escape)) = bytes.split_once(|&byte| byte == b'%') {
+    decoded.extend_from_slice(plain);
+    if let [high, low, rest @ ..] = escape
+      && let (Some(high), Some(low)) = (hex(high), hex(low))
+    {
+      decoded.push((high * 16 + low) as u8);
+      bytes = rest;
+    } else {
+      // A malformed escape leaves the next '%' available to start a valid one.
+      decoded.push(b'%');
+      bytes = escape;
     }
   }
+  decoded.extend_from_slice(bytes);
   #[cfg(unix)]
   {
     use std::os::unix::ffi::OsStringExt;
@@ -644,6 +596,12 @@ mod tests {
     );
     assert_eq!(path_from_file_url("https://example.com/a.mkv"), None);
     assert_eq!(path_from_file_url("file://server/share/a.mkv"), None);
+  }
+
+  #[test]
+  fn file_urls_decode_valid_escapes_once_and_keep_malformed_ones() {
+    let path = path_from_file_url("file://localhost/C:/a%%20%2b%2520%gg%a%23%c3%a9%2?ignored#fragment").unwrap();
+    assert_eq!(path.file_name().unwrap(), "a% +%20%gg%a#é%2");
   }
 
   #[test]

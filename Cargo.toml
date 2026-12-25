@@ -19,3 +19,5 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+# Remap local source paths embedded in the binaries we package.
+trim-paths = "object"

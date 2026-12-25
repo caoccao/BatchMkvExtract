@@ -221,9 +221,13 @@ mod tests {
           let dimensions = size(side, side);
           let image = renderer.render_parsed(&svg, SvgSize::ExactSize(dimensions)).unwrap();
           assert_eq!(image.size(0), dimensions, "{path}");
-          let pixels = image.as_bytes(0).unwrap().chunks_exact(4);
-          assert!(pixels.clone().any(|pixel| pixel[3] == 0), "{path} has no transparency");
-          assert!(pixels.clone().any(|pixel| pixel[3] > 128), "{path} is blank");
+          let (pixels, remainder) = image.as_bytes(0).unwrap().as_chunks::<4>();
+          assert!(remainder.is_empty(), "{path} has an incomplete pixel");
+          assert!(
+            pixels.iter().any(|[_, _, _, alpha]| *alpha == 0),
+            "{path} has no transparency"
+          );
+          assert!(pixels.iter().any(|[_, _, _, alpha]| *alpha > 128), "{path} is blank");
         }
       }
     }

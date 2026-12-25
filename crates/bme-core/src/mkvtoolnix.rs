@@ -22,7 +22,7 @@
 use std::cmp::Ordering;
 #[cfg(target_os = "macos")]
 use std::fs;
-use std::io::{BufReader, PipeReader, Read};
+use std::io::{ErrorKind, PipeReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::OnceLock;
@@ -124,33 +124,35 @@ pub(crate) fn parse_mkvextract_line(line: &str) -> Option<MkvextractLine<'_>> {
 
 /// Splits the output at carriage returns (progress lines) and newlines and
 /// hands every non-empty line to `on_line`, until the output ends.
-pub(crate) fn read_mkvextract_output<F>(reader: impl Read, mut on_line: F)
+pub(crate) fn read_mkvextract_output<F>(mut reader: impl Read, mut on_line: F)
 where
   F: FnMut(&str),
 {
-  let mut buf_reader = BufReader::new(reader);
-  let mut current_line = Vec::new();
-  let mut byte = [0u8; 1];
+  let mut buf = [0; 8192];
+  let mut partial = Vec::new();
   loop {
-    match buf_reader.read(&mut byte) {
+    let mut bytes = match reader.read(&mut buf) {
       Ok(0) => break,
-      Ok(_) => {
-        if byte[0] == b'\r' || byte[0] == b'\n' {
-          if !current_line.is_empty() {
-            let line = String::from_utf8_lossy(&current_line);
-            on_line(&line);
-            current_line.clear();
-          }
-        } else {
-          current_line.push(byte[0]);
-        }
-      }
+      Ok(n) => &buf[..n],
+      Err(error) if error.kind() == ErrorKind::Interrupted => continue,
       Err(_) => break,
+    };
+    // Borrow complete lines from this read. Only a line spanning reads needs
+    // a copy, and even a split UTF-8 character is decoded only once complete.
+    while let Some((line, rest)) = bytes.split_once(|&byte| matches!(byte, b'\r' | b'\n')) {
+      if !partial.is_empty() {
+        partial.extend_from_slice(line);
+        on_line(&String::from_utf8_lossy(&partial));
+        partial.clear();
+      } else if !line.is_empty() {
+        on_line(&String::from_utf8_lossy(line));
+      }
+      bytes = rest;
     }
+    partial.extend_from_slice(bytes);
   }
-  if !current_line.is_empty() {
-    let line = String::from_utf8_lossy(&current_line);
-    on_line(&line);
+  if !partial.is_empty() {
+    on_line(&String::from_utf8_lossy(&partial));
   }
 }
 
@@ -159,15 +161,20 @@ struct MkvToolNixResolution {
   auto_detected: bool,
 }
 
-fn get_tool_path(path: &Path, tool: &str) -> PathBuf {
-  #[cfg(target_os = "windows")]
-  {
-    let exe_path = path.join(format!("{}.exe", tool));
-    if exe_path.exists() && exe_path.is_file() {
-      return exe_path;
-    }
+fn windows_exe(path: &Path, tool: &str) -> Option<PathBuf> {
+  if !cfg!(windows) {
+    return None;
   }
-  path.join(tool)
+  let exe = path.join(format!("{tool}.exe"));
+  exe.is_file().then_some(exe)
+}
+
+fn get_tool_path(path: &Path, tool: &str) -> PathBuf {
+  windows_exe(path, tool).unwrap_or_else(|| path.join(tool))
+}
+
+fn has_tool(path: &Path, tool: &str) -> bool {
+  windows_exe(path, tool).is_some() || path.join(tool).is_file()
 }
 
 /// The tool to run from the MKVToolNix directory `configured`, the path the
@@ -197,21 +204,6 @@ fn create_tool_command(tool_path: &Path) -> std::process::Command {
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
   }
   cmd
-}
-
-fn has_tool(path: &Path, tool: &str) -> bool {
-  let tool_path = path.join(tool);
-  if tool_path.exists() && tool_path.is_file() {
-    return true;
-  }
-  #[cfg(target_os = "windows")]
-  {
-    let tool_exe_path = path.join(format!("{}.exe", tool));
-    if tool_exe_path.exists() && tool_exe_path.is_file() {
-      return true;
-    }
-  }
-  false
 }
 
 /// Whether `path` holds both tools the app runs.
@@ -290,22 +282,17 @@ fn find_latest_versioned_macos_mkvtoolnix_path(tool: &str) -> Option<PathBuf> {
 fn resolve_mkvtoolnix(path: &str, tool: &str) -> MkvToolNixResolution {
   let trimmed_path = path.trim();
   let configured_path = PathBuf::from(trimmed_path);
-  if has_tool(&configured_path, tool) {
-    return MkvToolNixResolution {
-      path: configured_path,
-      auto_detected: false,
-    };
-  }
+  #[cfg(not(target_os = "macos"))]
+  let _ = tool;
   #[cfg(target_os = "macos")]
+  if is_default_macos_mkvtoolnix_path(trimmed_path)
+    && !has_tool(&configured_path, tool)
+    && let Some(latest_path) = find_latest_versioned_macos_mkvtoolnix_path(tool)
   {
-    if is_default_macos_mkvtoolnix_path(trimmed_path) {
-      if let Some(latest_path) = find_latest_versioned_macos_mkvtoolnix_path(tool) {
-        return MkvToolNixResolution {
-          path: latest_path,
-          auto_detected: true,
-        };
-      }
-    }
+    return MkvToolNixResolution {
+      path: latest_path,
+      auto_detected: true,
+    };
   }
   MkvToolNixResolution {
     path: configured_path,
@@ -533,19 +520,12 @@ pub fn parse_identify_json(bytes: &[u8]) -> Result<Vec<MkvTrack>, TrackListError
 /// An attachment's codec column: its file extension, else the subtype of its
 /// MIME type, lowercased.
 fn derive_attachment_subtype(file_name: &str, content_type: &str) -> String {
-  if let Some(ext_pos) = file_name.rfind('.') {
-    let ext = &file_name[ext_pos + 1..];
-    if !ext.is_empty() {
-      return ext.to_ascii_lowercase();
-    }
-  }
-  if let Some(slash) = content_type.find('/') {
-    let subtype = &content_type[slash + 1..];
-    if !subtype.is_empty() {
-      return subtype.to_ascii_lowercase();
-    }
-  }
-  String::new()
+  file_name
+    .rsplit_once('.')
+    .filter(|(_, ext)| !ext.is_empty())
+    .or_else(|| content_type.split_once('/'))
+    .map(|(_, subtype)| subtype.to_ascii_lowercase())
+    .unwrap_or_default()
 }
 
 /// Starts `mkvextract` for the source `file` with the extraction arguments
@@ -637,6 +617,7 @@ mod tests {
   use super::*;
 
   /// Long enough for any listing of a test that should finish.
+  #[cfg(unix)]
   const TIMEOUT: Duration = Duration::from_secs(10);
 
   /// A fresh directory under the system temp dir, removed when dropped.
@@ -741,6 +722,21 @@ mod tests {
     assert_eq!(mkvextract_executable(&path), dir.0.join(tool_file(MKVEXTRACT)));
   }
 
+  #[cfg(windows)]
+  #[test]
+  fn windows_detection_accepts_bare_tools_and_prefers_the_exe() {
+    let dir = Dir::new("bare_tools");
+    let path = dir.0.to_string_lossy();
+    for tool in MKVTOOLNIX_TOOLS {
+      std::fs::write(dir.0.join(tool), b"").unwrap();
+    }
+    assert!(detect_mkvtoolnix(&path, false).found);
+    assert_eq!(mkvextract_executable(&path), dir.0.join(MKVEXTRACT));
+    let exe = dir.0.join(tool_file(MKVEXTRACT));
+    std::fs::write(&exe, b"").unwrap();
+    assert_eq!(mkvextract_executable(&path), exe);
+  }
+
   #[test]
   fn gui_mode_and_english_lines_are_classified() {
     use MkvextractLine::*;
@@ -772,6 +768,28 @@ mod tests {
       lines.push(line.to_owned())
     });
     assert_eq!(lines, ["Progress: 25%", "Progress: 100%", "Done.", "last"]);
+  }
+
+  #[test]
+  fn output_survives_interrupted_reads_and_split_utf8_and_line_endings() {
+    struct InterruptedOnce(bool);
+    impl Read for InterruptedOnce {
+      fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        if std::mem::replace(&mut self.0, true) {
+          Ok(0)
+        } else {
+          Err(std::io::ErrorKind::Interrupted.into())
+        }
+      }
+    }
+    let output = b"\n#GUI#warning caf\xc3"
+      .as_slice()
+      .chain(InterruptedOnce(false))
+      .chain(b"\xa9\r".as_slice())
+      .chain(b"\n#GUI#progress 50%\r\xfflast".as_slice());
+    let mut lines = Vec::new();
+    read_mkvextract_output(output, |line| lines.push(line.to_owned()));
+    assert_eq!(lines, ["#GUI#warning café", "#GUI#progress 50%", "\u{fffd}last"]);
   }
 
   #[test]
