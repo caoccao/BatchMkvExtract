@@ -21,8 +21,7 @@
 //!
 //! The `gpui_component` part of every locale file holds gpui-kit's own
 //! strings that the app can show (the settings search and Reset All, the
-//! select placeholder and search box, the input menu, dialog buttons): gpui-kit
-//! 0.10.0 ships none for `de`, `es` and `fr`, and no input menu for `it`.
+//! select placeholder and search box, the input menu, dialog buttons).
 
 use bme_core::config::Language;
 

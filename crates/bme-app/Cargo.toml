@@ -28,7 +28,7 @@ bme-core = { path = "../bme-core" }
 bme-platform = { path = "../bme-platform" }
 # The queue's Start and End clock times in local time, the log's timestamps.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-gpui-kit = "=0.10.0"
+gpui-kit = "=1.2.0"
 log.workspace = true
 # Locale files under `locales/` and `t!`; gpui-kit's i18n needs 4.2 or later.
 rust-i18n = "4.2"
@@ -38,7 +38,7 @@ unicode-segmentation = "1"
 # Headless test windows use gpui-kit's `test-support` feature; serde_json
 # reads the locale files and the golden values of bme-core/tests/golden.
 [dev-dependencies]
-gpui-kit = { version = "=0.10.0", features = ["test-support"] }
+gpui-kit = { version = "=1.2.0", features = ["test-support"] }
 serde_json.workspace = true
 
 [build-dependencies]

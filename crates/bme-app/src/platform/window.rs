@@ -41,8 +41,8 @@
 
 use bme_core::config::{ConfigWindow, ConfigWindowPosition, ConfigWindowSize};
 use gpui_kit::{
-  AnyWindowHandle, App, AppContext, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window, WindowBounds,
-  WindowOptions, point, px, size,
+  AnyWindowHandle, App, AppContext, AsyncApp, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window,
+  WindowBounds, WindowOptions, point, px, size,
 };
 
 use super::close_guard;
@@ -234,10 +234,15 @@ pub fn main_window_options(saved: &ConfigWindow, cx: &App) -> WindowOptions {
 }
 
 /// Opens the main window with the application shell; `None` if it failed.
-pub fn open_main(stores: &Stores, cx: &mut App) -> Option<AnyWindowHandle> {
-  let options = main_window_options(&stores.config.read(cx).config().window, cx);
-  let stores = stores.clone();
-  match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| AppView::new(stores, window, cx))) {
+pub async fn open_main(stores: &Stores, cx: &AsyncApp) -> Option<AnyWindowHandle> {
+  let opening = cx.update(|cx| {
+    let options = main_window_options(&stores.config.read(cx).config().window, cx);
+    let stores = stores.clone();
+    gpui_kit::open_window(options, cx, move |window, cx| {
+      cx.new(|cx| AppView::new(stores, window, cx))
+    })
+  });
+  match opening.await {
     Ok((handle, _)) => Some(handle),
     Err(error) => {
       log::error!("Failed to open the main window: {error}");

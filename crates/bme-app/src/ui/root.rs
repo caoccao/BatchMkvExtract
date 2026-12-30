@@ -192,13 +192,24 @@ impl AppView {
       window.push_notification(notification(notice).system(), cx);
     }
     if completion.topmost {
-      let quit = completion.quit.then(|| self.stores.ui.downgrade());
-      if self.topmost.show(notice.clone(), quit, window, cx) {
-        return;
+      if let Some(opening) = self.topmost.show(completion, &self.stores.ui, window, cx) {
+        cx.spawn_in(window, async move |this, cx| {
+          let opened = opening.await;
+          let _ = this.update_in(cx, |this, window, cx| {
+            let missed = this.topmost.finish_open(opened);
+            for completion in &missed {
+              if !completion.system {
+                window.push_notification(notification(&completion.notice), cx);
+              }
+            }
+            if missed.iter().any(|completion| completion.quit) {
+              this.quit_after_completion(window, cx);
+            }
+          });
+        })
+        .detach();
       }
-      if !completion.system {
-        window.push_notification(notification(notice), cx);
-      }
+      return;
     }
     if completion.quit {
       self.quit_after_completion(window, cx);

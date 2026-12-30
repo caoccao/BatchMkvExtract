@@ -8,7 +8,7 @@
 ## Tech Stack
 
 - Rust (edition 2024), a Cargo workspace: the UI-free `crates/bme-core` library, `crates/bme-platform` and the application `crates/bme-app` (package `BatchMkvExtract`)
-- [gpui-kit](https://crates.io/crates/gpui-kit) 0.10.0 (exact pin; GPUI with the `gpui-pre` backend) for the user interface
+- [gpui-kit](https://crates.io/crates/gpui-kit) 1.2.0 (exact pin; the default `gpui-pre` feature selects official GPUI 0.3.0) for the user interface
 - [rust-i18n](https://crates.io/crates/rust-i18n) 4.2 for localization (9 locales under `crates/bme-app/locales/`)
 - `crates/bme-platform`: per-OS integrations GPUI lacks (taskbar / Dock / launcher progress through `ITaskbarList3`, `NSDockTile`, the `com.canonical.Unity.LauncherEntry` D-Bus signal)
 - Dedicated worker threads for the `mkvextract` processes, which push `ExtractEvent`s to the app

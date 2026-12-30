@@ -31,7 +31,7 @@ use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::state::ui::{CompletionNotice, UiState};
+use crate::state::ui::{Completion, CompletionNotice, UiState};
 use crate::ui::{confirm_button, text_button};
 
 pub const KEY_CONTEXT: &str = "TopmostNotification";
@@ -169,6 +169,8 @@ impl Render for TopmostNotification {
 pub struct TopmostWindow {
   window: Option<AnyWindowHandle>,
   view: Option<Entity<TopmostNotification>>,
+  /// Batches sharing an in-flight window need their own fallback if it fails.
+  pending: Vec<Completion>,
   /// Windows opened so far; a reused window does not count.
   opened: usize,
   /// Opening a window fails, as on a desktop that refuses it (tests).
@@ -192,79 +194,100 @@ impl TopmostWindow {
     self.refuse = true;
   }
 
-  /// Shows `notice`: in the open window, brought to the front, or in a new
-  /// one centred on the display of `main`. `false` when no window could be
-  /// opened (also after the Wayland fallback): the caller delivers the
-  /// notice, and the quit it would offer, itself.
-  pub fn show(
+  /// Reuse the open or opening window. Only a new window needs the caller
+  /// to await a task and pass its result to `finish_open`.
+  pub(super) fn show(
     &mut self,
-    notice: CompletionNotice,
-    quit: Option<WeakEntity<UiState>>,
+    completion: &Completion,
+    ui: &Entity<UiState>,
     main: &Window,
     cx: &mut App,
-  ) -> bool {
-    if let (Some(handle), Some(view)) = (self.window, self.view.clone()) {
-      let reused = handle.update(cx, |_, window, cx| {
-        view.update(cx, |view, cx| {
-          view.notice = notice.clone();
-          view.quit = quit.clone();
-          cx.notify();
+  ) -> Option<Task<Result<AnyWindowHandle>>> {
+    let quit = completion.quit.then(|| ui.downgrade());
+    if let Some(view) = &self.view {
+      let update = |view: &mut TopmostNotification, cx: &mut Context<TopmostNotification>| {
+        view.notice = completion.notice.clone();
+        view.quit = quit.clone();
+        cx.notify();
+      };
+      if !self.pending.is_empty() {
+        self.pending.push(completion.clone());
+        view.update(cx, update);
+        return None;
+      }
+      if let Some(handle) = self.window {
+        let reused = handle.update(cx, |_, window, cx| {
+          view.update(cx, update);
+          window.activate_window();
+          view.read(cx).focus.clone().focus(window, cx);
         });
-        window.activate_window();
-        view.read(cx).focus.clone().focus(window, cx);
-      });
-      if reused.is_ok() {
-        return true;
+        if reused.is_ok() {
+          return None;
+        }
       }
     }
+    self.pending.push(completion.clone());
+    let view = cx.new(|cx| TopmostNotification::new(completion.notice.clone(), quit, cx));
+    self.view = Some(view.clone());
     #[cfg(test)]
     if self.refuse {
-      log::error!("Failed to open the topmost notification: refused by the test");
-      return false;
+      return Some(Task::ready(Err(anyhow::anyhow!("refused by the test"))));
     }
     let display = main.display(cx);
+    let display_id = display.as_ref().map(|display| display.id());
     let center = display
       .as_ref()
       .map(|display| display.visible_bounds().center())
       .unwrap_or_else(|| main.bounds().center());
-    let options = |kind| WindowOptions {
-      window_bounds: Some(WindowBounds::Windowed(Bounds::centered_at(
-        center,
-        size(px(SIZE.0), px(SIZE.1)),
-      ))),
-      titlebar: None,
-      kind,
-      is_resizable: false,
-      is_minimizable: false,
-      is_movable: false,
-      focus: true,
-      show: true,
-      display_id: display.as_ref().map(|display| display.id()),
-      app_id: Some(crate::DESKTOP_ID.into()),
-      ..Default::default()
-    };
-    let build = |notice: CompletionNotice, quit: Option<WeakEntity<UiState>>| {
-      move |window: &mut Window, cx: &mut App| {
-        let view = cx.new(|cx| TopmostNotification::new(notice, quit, cx));
+    let open = move |kind, cx: &mut App| {
+      let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered_at(
+          center,
+          size(px(SIZE.0), px(SIZE.1)),
+        ))),
+        titlebar: None,
+        kind,
+        is_resizable: false,
+        is_minimizable: false,
+        is_movable: false,
+        focus: true,
+        show: true,
+        display_id,
+        app_id: Some(crate::DESKTOP_ID.into()),
+        ..Default::default()
+      };
+      let view = view.clone();
+      gpui_kit::open_window(options, cx, move |window, cx| {
         view.read(cx).focus.clone().focus(window, cx);
         view
-      }
+      })
     };
-    let mut opened = gpui_kit::open_window(options(window_kind(cx)), cx, build(notice.clone(), quit.clone()));
-    if opened.is_err() && window_kind(cx) != WindowKind::PopUp {
-      // A Wayland compositor without layer-shell.
-      opened = gpui_kit::open_window(options(WindowKind::PopUp), cx, build(notice, quit));
-    }
+    let kind = window_kind(cx);
+    let fallback = kind != WindowKind::PopUp;
+    let opening = open(kind, cx);
+    Some(cx.spawn(async move |cx| {
+      let mut opened = opening.await;
+      if opened.is_err() && fallback {
+        // A Wayland compositor without layer-shell.
+        opened = cx.update(|cx| open(WindowKind::PopUp, cx)).await;
+      }
+      opened.map(|(handle, _)| handle)
+    }))
+  }
+
+  /// Returns the completions the main window must deliver instead.
+  pub(super) fn finish_open(&mut self, opened: Result<AnyWindowHandle>) -> Vec<Completion> {
     match opened {
-      Ok((handle, view)) => {
+      Ok(handle) => {
         self.window = Some(handle);
-        self.view = Some(view);
         self.opened += 1;
-        true
+        self.pending.clear();
+        Vec::new()
       }
       Err(error) => {
         log::error!("Failed to open the topmost notification: {error}");
-        false
+        self.view = None;
+        std::mem::take(&mut self.pending)
       }
     }
   }

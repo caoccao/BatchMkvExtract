@@ -461,6 +461,29 @@ fn three_extractions_notify_once_after_the_last(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn completions_during_window_creation_share_one_window_showing_the_latest_batch(cx: &mut TestAppContext) {
+  let shell = Shell::with_files(cx, movies(&[]));
+  shell.stores.ui.update(cx, |ui, cx| {
+    ui.toggle_topmost_notification(cx);
+    for file in [A, B] {
+      ui.show_completion(
+        crate::state::ui::CompletionNotice {
+          title: "Complete".into(),
+          line: file.into(),
+          detail: "Finished".into(),
+          failed: false,
+        },
+        cx,
+      );
+    }
+  });
+  cx.run_until_parked();
+  let (opened, handle) = topmost(&shell, cx);
+  assert_eq!(opened, 1);
+  assert_eq!(topmost_texts(cx, handle.unwrap()).unwrap()[1], B);
+}
+
+#[gpui_kit::test]
 fn nothing_notifies_with_the_toggles_off_or_a_cancelled_batch(cx: &mut TestAppContext) {
   let shell = queued(cx, &[A, B]);
   shell.send(cx, started(A));

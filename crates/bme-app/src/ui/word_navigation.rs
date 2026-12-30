@@ -155,7 +155,7 @@ mod tests {
   impl Harness {
     /// Open a window with or without the path interceptor.
     fn open(cx: &mut TestAppContext, intercept: bool) -> Self {
-      let (handle, fields) = cx.update(|cx| {
+      let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         if intercept {
           install(cx);
@@ -172,8 +172,8 @@ mod tests {
             path,
           })
         })
-        .expect("open the window")
       });
+      let (handle, fields) = cx.foreground_executor().block_test(opening).expect("open the window");
       cx.update_window(handle, |_, window, cx| {
         window.activate_window();
         window.render_frame(cx);

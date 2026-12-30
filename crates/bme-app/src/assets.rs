@@ -82,8 +82,8 @@ wrapped_icons!(TOOLBAR_ICONS, "toolbar";
 );
 wrapped_icons!(CARD_ICONS, "cards"; "output-folder", "copy-command", "delete");
 
-// Lucide icons the UI needs that are not part of gpui-kit's default 106-icon
-// bundle; every icon is in the `IconName` enum, only the SVGs are opt-in.
+// Lucide icons the UI needs beyond gpui-kit's default bundle; every icon is
+// in the `IconName` enum, only the SVGs are opt-in.
 icon_assets!(
   ExtraIcons,
   [Blocks, ChevronsRight, Clock, LogOut, RotateCcw, Scissors, SunMoon, X]

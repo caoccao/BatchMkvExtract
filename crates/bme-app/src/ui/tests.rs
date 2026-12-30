@@ -124,7 +124,7 @@ impl Shell {
     let (tracks, _) = fixture_source(fixtures);
     let taskbar: Rc<RefCell<Vec<Option<u8>>>> = Rc::default();
     let progress = taskbar.clone();
-    let (handle, view, stores) = cx.update(|cx| {
+    let (opening, stores) = cx.update(|cx| {
       gpui_kit::init(cx);
       // The test platform records system notifications only for an app with
       // an identity, as macOS posts them only from a bundle.
@@ -157,12 +157,15 @@ impl Shell {
         ..Default::default()
       };
       let view_stores = stores.clone();
-      let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
+      let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| AppView::new(view_stores, window, cx))
-      })
-      .expect("open the main window");
-      (handle, view, stores)
+      });
+      (opening, stores)
     });
+    let (handle, view) = cx
+      .foreground_executor()
+      .block_test(opening)
+      .expect("open the main window");
     let shell = Self {
       handle,
       view,
