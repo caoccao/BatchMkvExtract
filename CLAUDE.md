@@ -21,13 +21,15 @@ cargo generate-rpm --profile dist -p crates/bme-app      # .rpm on Linux (cargo-
 
 To try the app by hand without touching your own settings, start it with a scratch home: `HOME=/tmp/bme-home cargo run --release -p BatchMkvExtract` (on macOS and Linux the config directory follows `$HOME`; on Linux only while `XDG_CONFIG_HOME` is unset).
 
-Version bumps are done with a Deno script — edit the two arguments at the bottom of `scripts/ts/change-version.ts` and run:
+`scripts/ts/` is a standalone pnpm 11 project. Node.js 26.8+ (26.x) runs the TypeScript directly. In that directory, `pnpm install --frozen-lockfile` installs the development dependencies for `pnpm run check` (Biome and TypeScript) and `pnpm run format`. For version bumps, edit the two arguments at the bottom of `scripts/ts/change-version.ts` and run:
 
 ```bash
-cd scripts/ts && deno task change-version
+cd scripts/ts && pnpm run change-version
 ```
 
-That rewrites `crates/bme-app/Cargo.toml`, `crates/bme-core/Cargo.toml`, `crates/bme-platform/Cargo.toml`, all three `.github/workflows/*.yml` files and the `CFBundleVersion` of `crates/bme-app/packaging/macos/Info.plist`. It then runs `cargo update -w` (so `Cargo.lock` records the new workspace versions) and warns when `docs/release_notes.md` has no `## <version>` section yet. Before a release, run the manual checklist in `docs/development.md` ("Release checklist") on the `dist` installers from CI.
+That rewrites `crates/bme-app/Cargo.toml`, `crates/bme-core/Cargo.toml`, `crates/bme-platform/Cargo.toml`, all three `.github/workflows/*.yml` files and the `CFBundleVersion` of `crates/bme-app/packaging/macos/Info.plist`. It then runs `cargo update -w` (so `Cargo.lock` records the new workspace versions) and warns when `docs/release_notes.md` has no `## <version>` section yet.
+
+From `scripts/ts/`, `pnpm run download-artifacts --dry-run` lists the latest workflow artifacts for `HEAD`; `pnpm run download-artifacts -o <folder>` extracts them with the authenticated GitHub CLI after all latest runs succeed. Before a release, run the manual checklist in `docs/development.md` ("Release checklist") on the `dist` installers from CI.
 
 Versions up to 0.3.0 were a different implementation; its source is in the git history (tag `0.3.0`). Every 1.0.0 installer upgrades a 0.3.0 install in place, and a config written by 0.3.0 loads unchanged. Code comments that compare with "0.3.0" describe that version's behaviour.
 

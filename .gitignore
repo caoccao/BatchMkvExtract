@@ -23,5 +23,9 @@ Thumbs.db
 # Rust build output
 /target
 
+# TypeScript tools
+node_modules/
+.pnpm-store/
+
 # Misc
 coverage

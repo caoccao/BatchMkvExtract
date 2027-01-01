@@ -25,7 +25,7 @@
 - [cargo-packager](https://crates.io/crates/cargo-packager) 0.11.8 on Windows and macOS. On Linux, use the revision below for the [AppRun permissions fix](https://github.com/crabnebula-dev/cargo-packager/pull/509).
 - [cargo-generate-rpm](https://crates.io/crates/cargo-generate-rpm) 0.21.1 for RPMs.
 - [cargo-llvm-cov](https://crates.io/crates/cargo-llvm-cov) — coverage gate
-- [Deno](https://deno.com/) — scripts under `scripts/ts/` (e.g. `change-version.ts`)
+- [Node.js](https://nodejs.org/) 26.8 or later in the 26.x series and [pnpm](https://pnpm.io/) 11 — maintenance scripts in `scripts/ts/`. The artifact downloader uses Node's built-in ZIP API.
 
 Install the Linux packaging tools with the same pins as CI.
 
@@ -41,7 +41,7 @@ cargo install --locked --version 0.21.1 cargo-generate-rpm
 - `crates/bme-platform/src/`: taskbar / Dock / launcher progress per OS, the display of a window
 - `crates/bme-core/src/`: UI-free core (config, extract queue and `ExtractEvent`s, services, MKVToolNix, update check, the result types of `protocol.rs`; the `mkvextract` arguments, output file names and copyable command in `extract_args.rs`)
 - `crates/bme-core/tests/`: `extract_args_golden.rs` with its cases in `tests/golden/*.json`
-- `scripts/ts/`: maintenance scripts (including multi-file version bumping)
+- `scripts/ts/`: version bumping and GitHub Actions artifact downloads
 
 ## Commands
 
@@ -71,14 +71,21 @@ In the output path dialog, Integration tool paths and profile filename templates
 
 To try the app by hand on macOS or Linux without touching your settings, start it with a scratch home, because the config directory follows `$HOME` (on Linux only while `XDG_CONFIG_HOME` is unset): `HOME=/tmp/bme-home cargo run --release -p BatchMkvExtract`.
 
-To bump the version across the three `crates/*/Cargo.toml`, the three workflow files and the macOS `CFBundleVersion` (`crates/bme-app/packaging/macos/Info.plist`), edit both arguments at the bottom of `scripts/ts/change-version.ts` and run:
+### TypeScript tools
+
+`scripts/ts/` is a standalone pnpm project. Both scripts run directly with Node.js (for example, `node download-artifacts.ts --help`). Only formatting and type checking need the development dependencies:
 
 ```bash
 cd scripts/ts
-deno task change-version
+pnpm install --frozen-lockfile
+pnpm run check
 ```
 
-The script then runs `cargo update -w`, so `Cargo.lock` records the new workspace versions, and warns when `docs/release_notes.md` has no section for the new version yet.
+Run these commands from `scripts/ts/`:
+
+- `pnpm run format` formats the scripts with Biome.
+- `pnpm run change-version` updates the three `crates/*/Cargo.toml` files, the three build workflows and the macOS `CFBundleVersion` (`crates/bme-app/packaging/macos/Info.plist`). Edit both arguments at the bottom of `change-version.ts` first. The script runs `cargo update -w` to record the workspace versions in `Cargo.lock` and warns if `docs/release_notes.md` has no section for the new version.
+- `pnpm run download-artifacts --dry-run` lists artifacts from the latest run of each workflow for `HEAD`. Use `pnpm run download-artifacts -o <folder>` to extract the files into one folder (default: the current directory). The script requires Git and an authenticated GitHub CLI (`gh auth login`). It skips expired artifacts and downloads nothing if any latest run is unfinished or unsuccessful.
 
 ## Configuration storage
 
@@ -132,7 +139,7 @@ Run it before tagging a release, on each OS, with the `dist` installers that CI 
 Before:
 
 - [ ] The three workflows are green on the release commit and upload seven artifacts whose names carry the new version.
-- [ ] The version is bumped with `deno task change-version`, and `docs/release_notes.md` has its `## <version>` section.
+- [ ] The version is bumped with `pnpm run change-version` from `scripts/ts/`, and `docs/release_notes.md` has its `## <version>` section.
 - [ ] After a gpui-kit bump since the last release: the Linux dependencies are re-derived (see "Commands").
 
 Install, upgrade and uninstall:
