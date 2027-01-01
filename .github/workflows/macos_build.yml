@@ -65,7 +65,7 @@ jobs:
       run: cargo test --release --workspace --locked
 
     - name: Install cargo-packager
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
       with:
         tool: cargo-packager@0.11.8
 
