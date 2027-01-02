@@ -129,5 +129,5 @@ class ChangeVersion {
   }
 }
 
-const changeVersion = new ChangeVersion("0.3.0", "1.0.0");
+const changeVersion = new ChangeVersion("1.0.0", "1.1.0");
 changeVersion.change();

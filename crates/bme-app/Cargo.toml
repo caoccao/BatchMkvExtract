@@ -1,6 +1,6 @@
 [package]
 name = "BatchMkvExtract"
-version = "1.0.0"
+version = "1.1.0"
 description = "A tool to batch extract tracks from MKV files using mkvextract."
 authors = ["Sam Cao"]
 edition = "2024"

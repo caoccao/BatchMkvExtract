@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "BatchMkvExtract"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "bme-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "log",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "bme-platform"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "objc2 0.6.5",
